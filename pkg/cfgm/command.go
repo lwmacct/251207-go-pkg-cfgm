@@ -11,6 +11,8 @@ const configFlagName = "config"
 const envPrefixFlagName = "env-prefix"
 
 func rootFlags() []cli.Flag {
+	// Local stays false, so urfave treats these as persistent flags and accepts
+	// them both before and after the subcommand name.
 	return []cli.Flag{
 		&cli.StringFlag{Name: configFlagName, Aliases: []string{"c"}, Usage: "配置文件路径"},
 		&cli.StringFlag{Name: envPrefixFlagName, Aliases: []string{"e"}, Usage: "环境变量前缀"},

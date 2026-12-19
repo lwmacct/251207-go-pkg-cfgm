@@ -28,6 +28,14 @@ func (f managerOptionFunc) applyManager(options *managerOptions) error {
 	return f(options)
 }
 
+type envMode uint8
+
+const (
+	envDefault envMode = iota
+	envDisabled
+	envCustomPrefix
+)
+
 type managerOptions struct {
 	appName          string
 	codecs           map[reflect.Type]valueCodec
@@ -37,6 +45,11 @@ type managerOptions struct {
 	logger           *slog.Logger
 	aliases          map[string][]string
 	noCLI            map[string]bool
+	validate         func(any) error
+	validateType     reflect.Type
+	envMode          envMode
+	envPrefix        string
+	requiredCommands []string
 }
 
 func AppName(name string) Option {
@@ -49,6 +62,25 @@ func AppName(name string) Option {
 func WithoutDefaultPaths() Option {
 	return managerOptionFunc(func(options *managerOptions) error {
 		options.defaultPaths = false
+		return nil
+	})
+}
+
+// WithoutEnv disables the implicit environment source added to CLI actions.
+// An explicit --env-prefix flag still enables environment loading.
+func WithoutEnv() Option {
+	return managerOptionFunc(func(options *managerOptions) error {
+		options.envMode = envDisabled
+		return nil
+	})
+}
+
+// EnvPrefix sets the default environment prefix for CLI actions. An explicit
+// --env-prefix flag overrides it. An empty prefix disables implicit loading.
+func EnvPrefix(prefix string) Option {
+	return managerOptionFunc(func(options *managerOptions) error {
+		options.envMode = envCustomPrefix
+		options.envPrefix = strings.TrimSpace(prefix)
 		return nil
 	})
 }
@@ -73,6 +105,33 @@ func Logger(logger *slog.Logger) Option {
 			return errors.New("cfgm: logger must not be nil")
 		}
 		options.logger = logger
+		return nil
+	})
+}
+
+// Validator is implemented by configuration types that need domain validation
+// after decoding. If the config type implements Validator, Manager runs it
+// after every load. WithValidate overrides the automatic interface check.
+type Validator interface {
+	Validate() error
+}
+
+// WithValidate registers an explicit domain validator for the configuration.
+// It runs after decoding and takes precedence over a Validator implementation
+// on the config type.
+func WithValidate[T any](validate func(*T) error) Option {
+	return managerOptionFunc(func(options *managerOptions) error {
+		if validate == nil {
+			return errors.New("cfgm: validate must not be nil")
+		}
+		options.validate = func(value any) error {
+			typed, ok := value.(*T)
+			if !ok {
+				return fmt.Errorf("cfgm: validate value type %T, want *%s", value, reflect.TypeFor[T]())
+			}
+			return validate(typed)
+		}
+		options.validateType = reflect.TypeFor[T]()
 		return nil
 	})
 }
@@ -140,6 +199,29 @@ func CLIAlias(path string, aliases ...string) Option {
 	})
 }
 
+// RequireCommands declares command paths that must be bound to a config struct
+// during Configure. It turns a silent missing binding into a startup error.
+func RequireCommands(paths ...string) Option {
+	return managerOptionFunc(func(options *managerOptions) error {
+		seen := make(map[string]bool, len(options.requiredCommands)+len(paths))
+		for _, path := range options.requiredCommands {
+			seen[path] = true
+		}
+		for _, path := range paths {
+			path = cleanConfigPath(path)
+			if path == "" {
+				return errors.New("cfgm: required command path must not be empty")
+			}
+			if seen[path] {
+				continue
+			}
+			seen[path] = true
+			options.requiredCommands = append(options.requiredCommands, path)
+		}
+		return nil
+	})
+}
+
 type valueCodec struct {
 	parse  func(string) (any, error)
 	format func(any) string
@@ -158,6 +240,10 @@ type Manager[T any] struct {
 	logger            *slog.Logger
 	aliases           map[string][]string
 	noCLI             map[string]bool
+	validate          func(any) error
+	envMode           envMode
+	envPrefix         string
+	requiredCommands  []string
 	bindings          map[string]*commandBinding[T]
 	commands          map[*cli.Command]*commandBinding[T]
 	configured        bool
@@ -179,6 +265,13 @@ func New[T any](defaults T, opts ...Option) (manager *Manager[T], err error) {
 			}
 		}
 	}
+	if options.validateType != nil && options.validateType != reflect.TypeFor[T]() {
+		return nil, fmt.Errorf(
+			"cfgm: WithValidate type %s does not match config type %s",
+			options.validateType,
+			reflect.TypeFor[T](),
+		)
+	}
 	manager = &Manager[T]{
 		defaults:          defaults,
 		appName:           options.appName,
@@ -190,6 +283,10 @@ func New[T any](defaults T, opts ...Option) (manager *Manager[T], err error) {
 		logger:            options.logger,
 		aliases:           mapsCloneSlices(options.aliases),
 		noCLI:             maps.Clone(options.noCLI),
+		validate:          options.validate,
+		envMode:           options.envMode,
+		envPrefix:         options.envPrefix,
+		requiredCommands:  slices.Clone(options.requiredCommands),
 		bindings:          make(map[string]*commandBinding[T]),
 		commands:          make(map[*cli.Command]*commandBinding[T]),
 	}
@@ -254,6 +351,7 @@ func (m *Manager[T]) loader() *configLoader[T] {
 		expandTemplates:   m.expandTemplates,
 		strictUnknownKeys: m.strictUnknownKeys,
 		codecs:            m.codecs,
+		validate:          m.validate,
 	}
 }
 
@@ -390,6 +488,14 @@ func (m *Manager[T]) Configure(root *cli.Command) error {
 	for _, command := range root.Commands {
 		if err := m.compileCommand(command, "", seenPaths, newBindings, &configurations); err != nil {
 			return err
+		}
+	}
+	for _, path := range m.requiredCommands {
+		if _, ok := newBindings[path]; !ok {
+			return fmt.Errorf(
+				"cfgm: required command %q is not bound to a config struct; check the command name and matching json tag",
+				path,
+			)
 		}
 	}
 	maps.Copy(m.bindings, newBindings)
@@ -531,11 +637,25 @@ func (m *Manager[T]) loadCommandReport(ctx context.Context, cmd *cli.Command) (*
 		if prefix != "" {
 			loader.sources = append(loader.sources, Env(prefix))
 		}
-	} else if appName != "" {
-		loader.sources = append(loader.sources, Env(strings.ToUpper(strings.ReplaceAll(appName, "-", "_"))+"_"))
+	} else if prefix, ok := m.defaultEnvPrefix(appName); ok && prefix != "" {
+		loader.sources = append(loader.sources, Env(prefix))
 	}
 	loader.sources = append(loader.sources, &bindingCLISource[T]{binding: binding, cmd: cmd})
 	return loader.load(ctx)
+}
+
+func (m *Manager[T]) defaultEnvPrefix(appName string) (string, bool) {
+	switch m.envMode {
+	case envDisabled:
+		return "", false
+	case envCustomPrefix:
+		return m.envPrefix, true
+	default:
+		if appName == "" {
+			return "", false
+		}
+		return strings.ToUpper(strings.ReplaceAll(appName, "-", "_")) + "_", true
+	}
 }
 
 func (b *commandBinding[T]) newFlag(bound boundField) (cli.Flag, error) {
@@ -1046,6 +1166,7 @@ type configLoader[T any] struct {
 	expandTemplates   bool
 	strictUnknownKeys bool
 	codecs            map[reflect.Type]valueCodec
+	validate          func(any) error
 }
 
 func (l *configLoader[T]) load(ctx context.Context) (*T, *Report, error) {
@@ -1084,7 +1205,25 @@ func (l *configLoader[T]) load(ctx context.Context) (*T, *Report, error) {
 	if err := decodeConfigMapWithCodecs(configMap, &config, l.codecs); err != nil {
 		return nil, report, fmt.Errorf("failed to unmarshal config: %w", err)
 	}
+	if err := l.validateConfig(&config); err != nil {
+		return nil, report, err
+	}
 	return &config, report, nil
+}
+
+func (l *configLoader[T]) validateConfig(config *T) error {
+	if l.validate != nil {
+		if err := l.validate(config); err != nil {
+			return fmt.Errorf("validate config: %w", err)
+		}
+		return nil
+	}
+	if validator, ok := any(config).(Validator); ok {
+		if err := validator.Validate(); err != nil {
+			return fmt.Errorf("validate config: %w", err)
+		}
+	}
+	return nil
 }
 
 func decodeConfigMapWithCodecs(data map[string]any, out any, codecs map[reflect.Type]valueCodec) error {

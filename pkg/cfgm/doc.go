@@ -33,6 +33,11 @@
 // Config.Server to the server command, so server.addr becomes --addr.
 // Manager.Action applies defaults, default paths, an explicit config file, the
 // selected environment prefix, and explicitly set CLI flags in that order.
+// Root --config and --env-prefix are persistent and may appear before or after
+// the subcommand name. RequireCommands turns a missing command binding into a
+// Configure-time error.
+// EnvPrefix sets the default CLI environment prefix; WithoutEnv disables the
+// implicit source while an explicit --env-prefix or cfgm.Env source still works.
 // JSON v2 embedded structs (using json:",embed" or an anonymous struct with
 // no explicit JSON name) contribute their fields at the containing config path
 // across every source and generated output. Embedded types cannot use codecs,
@@ -50,4 +55,7 @@
 // WithCodec registers parsing for custom leaf types across files, environment
 // variables, and CLI flags. ConfigFiles validates runtime files with the same
 // Manager Schema used by loading.
+//
+// Config types may implement Validator. Manager runs Validate after every
+// load; WithValidate overrides the automatic interface check.
 package cfgm

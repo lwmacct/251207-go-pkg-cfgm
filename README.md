@@ -78,6 +78,31 @@ config, err := Manager.Load(ctx,
 
 默认严格拒绝未知字段，并递归校验 struct、struct slice 和 map 中的已知结构。错误路径使用 JSON Pointer（例如 `/routes/0/backends/0`），可直接定位集合中的具体元素。`AllowUnknownKeys()` 只允许额外字段，不会关闭已知字段的类型校验。
 
+## 领域校验
+
+cfgm 的 schema 只校验结构. 配置类型可以实现 `Validate() error`, Manager 会在每次加载后自动调用:
+
+```go
+func (c Config) Validate() error {
+    if c.Server.Addr == "" {
+        return errors.New("server.addr is required")
+    }
+    return nil
+}
+```
+
+需要显式注入校验逻辑时使用 `WithValidate`. 它优先于配置类型上的 `Validator` 实现:
+
+```go
+manager, err := cfgm.New(DefaultConfig(),
+    cfgm.WithValidate(func(config *Config) error {
+        return validateConfig(config)
+    }),
+)
+```
+
+`Load`, `MustLoad` 和 CLI Action 都会执行领域校验, 错误以 `validate config: ...` 返回.
+
 ## CLI 集成
 
 先构造正常的 urfave 命令树，使用 typed action 接收完整配置：
@@ -94,7 +119,17 @@ app := &cli.Command{Name: "app", Commands: []*cli.Command{serverCommand}}
 Manager.MustConfigure(app)
 ```
 
-`MustConfigure` 在 `Run` 前遍历真实命令树，自动添加根 `--config/-c`、`--env-prefix/-e`，并按命令 lineage 修剪同名配置层级。`server.addr` 暴露为 `app server --addr`，`server.redis.url` 暴露为 `--redis.url`；`tools.subcmd.timeout` 自动映射为 `app tools subcmd --timeout`。只有存在 Action 且配置中存在同名 struct 的命令会获得配置 flags。
+`MustConfigure` 在 `Run` 前遍历真实命令树，自动添加根 `--config/-c`、`--env-prefix/-e`，并按命令 lineage 修剪同名配置层级。`server.addr` 暴露为 `app server --addr`，`server.redis.url` 暴露为 `--redis.url`；`tools.subcmd.timeout` 自动映射为 `app tools subcmd --timeout`。只有存在 Action 且配置中存在同名 struct 的命令会获得配置 flags. 根 `--config` 和 `--env-prefix` 是 persistent flag, 可以放在子命令名前或后.
+
+需要把“某个命令必须绑定配置”变成启动期约束时，使用 `RequireCommands`：
+
+```go
+manager := cfgm.MustNew(DefaultConfig(),
+    cfgm.RequireCommands("server", "tools.sync"),
+)
+```
+
+如果命令缺失, 没有 Action, 或配置里没有同名 struct, `Configure` 会直接返回错误, 而不是等到运行期才报命令未配置.
 
 CLI 加载优先级固定为：
 
@@ -105,6 +140,8 @@ CLI 加载优先级固定为：
 5. 当前命令中显式设置的 CLI flags
 
 未显式设置的 CLI flag 不参与覆盖。
+
+默认 env 前缀由 app 名推导, 例如 `APP_`. 用 `EnvPrefix("CUSTOM_")` 固定前缀, 或用 `WithoutEnv()` 关闭隐式 env source. 显式 `--env-prefix` 仍然优先, 传空字符串可临时关闭. 显式 `cfgm.Env(...)` source 不受 `WithoutEnv()` 影响.
 
 ## 集合值
 
