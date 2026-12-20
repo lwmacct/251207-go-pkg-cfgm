@@ -119,7 +119,7 @@ app := &cli.Command{Name: "app", Commands: []*cli.Command{serverCommand}}
 Manager.MustConfigure(app)
 ```
 
-`MustConfigure` 在 `Run` 前遍历真实命令树，自动添加根 `--config/-c`、`--env-prefix/-e`，并按命令 lineage 修剪同名配置层级。`server.addr` 暴露为 `app server --addr`，`server.redis.url` 暴露为 `--redis.url`；`tools.subcmd.timeout` 自动映射为 `app tools subcmd --timeout`。只有存在 Action 且配置中存在同名 struct 的命令会获得配置 flags. 根 `--config` 和 `--env-prefix` 是 persistent flag, 可以放在子命令名前或后.
+`MustConfigure` 在 `Run` 前遍历真实命令树，自动添加根 `--config/-c`、`--env-prefix/-e`，并按命令 lineage 修剪同名配置层级。`server.addr` 暴露为 `app server --addr`，`server.redis.url` 暴露为 `--redis.url`；`tools.subcmd.timeout` 自动映射为 `app tools subcmd --timeout`。只有存在 Action 且配置中存在同名 struct 的命令会获得配置 flags. 根 `--config` 和 `--env-prefix` 是 persistent flag, 可以放在子命令名前或后. 子命令不能自定义 `config`, `c`, `env-prefix` 或 `e` 这些保留 flag 名, 否则 `Configure` 会返回错误.
 
 需要把“某个命令必须绑定配置”变成启动期约束时，使用 `RequireCommands`：
 

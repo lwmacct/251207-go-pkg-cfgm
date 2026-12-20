@@ -66,6 +66,47 @@ func commandConfigPath(cmd *cli.Command) string {
 	return ""
 }
 
+func isControlFlagName(name string) bool {
+	return name == configFlagName || name == envPrefixFlagName || name == "c" || name == "e"
+}
+
+func validateControlFlagCollisions(root *cli.Command, configured map[*cli.Command][]cli.Flag) error {
+	seen := make(map[*cli.Command]bool)
+	var walk func(*cli.Command, string) error
+	walk = func(command *cli.Command, path string) error {
+		if command == nil || seen[command] {
+			return nil
+		}
+		seen[command] = true
+		flags := command.Flags
+		if merged, ok := configured[command]; ok {
+			flags = merged
+		}
+		for _, flag := range flags {
+			if flag == nil {
+				continue
+			}
+			for _, name := range flag.Names() {
+				if isControlFlagName(name) {
+					return fmt.Errorf("cfgm: command %q defines reserved root flag --%s", path, name)
+				}
+			}
+		}
+		for _, child := range command.Commands {
+			if err := walk(child, joinSchemaPath(path, strings.TrimSpace(child.Name))); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	for _, child := range root.Commands {
+		if err := walk(child, strings.TrimSpace(child.Name)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func commandEnvPrefix(cmd *cli.Command) (string, bool) {
 	if cmd == nil {
 		return "", false

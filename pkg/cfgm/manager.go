@@ -490,6 +490,13 @@ func (m *Manager[T]) Configure(root *cli.Command) error {
 			return err
 		}
 	}
+	configuredFlags := make(map[*cli.Command][]cli.Flag, len(configurations))
+	for _, configuration := range configurations {
+		configuredFlags[configuration.command] = configuration.flags
+	}
+	if err := validateControlFlagCollisions(root, configuredFlags); err != nil {
+		return err
+	}
 	for _, path := range m.requiredCommands {
 		if _, ok := newBindings[path]; !ok {
 			return fmt.Errorf(
@@ -556,8 +563,8 @@ func (m *Manager[T]) compileActionCommand(
 		if err != nil {
 			return commandConfiguration[T]{}, err
 		}
-		newBindings[commandPath] = binding
 	}
+	newBindings[commandPath] = binding
 	flags, err := binding.flags()
 	if err != nil {
 		return commandConfiguration[T]{}, err

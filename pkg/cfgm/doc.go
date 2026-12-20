@@ -34,7 +34,8 @@
 // Manager.Action applies defaults, default paths, an explicit config file, the
 // selected environment prefix, and explicitly set CLI flags in that order.
 // Root --config and --env-prefix are persistent and may appear before or after
-// the subcommand name. RequireCommands turns a missing command binding into a
+// the subcommand name. Subcommands may not define those control flag names or
+// their short aliases. RequireCommands turns a missing command binding into a
 // Configure-time error.
 // EnvPrefix sets the default CLI environment prefix; WithoutEnv disables the
 // implicit source while an explicit --env-prefix or cfgm.Env source still works.
