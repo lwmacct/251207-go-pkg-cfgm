@@ -27,11 +27,11 @@ func ExampleExpand_defaultValue() {
 }
 
 func ExampleExpand_requiredValue() {
-	_, err := templexp.Expand(`${API_KEY:?API_KEY is required}`, func(string) (string, bool) {
+	_, err := templexp.Expand(`${API_KEY:?}`, func(string) (string, bool) {
 		return "", false
 	})
 	fmt.Println(err)
 
 	// Output:
-	// templexp: API_KEY: API_KEY is required
+	// templexp: API_KEY: required variable is unset or empty
 }

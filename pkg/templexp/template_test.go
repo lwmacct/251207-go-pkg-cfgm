@@ -36,7 +36,7 @@ func TestExpand(t *testing.T) {
 		{name: "alternate if non-empty", template: `${SET:+alternate}`, want: "alternate"},
 		{name: "alternate if empty", template: `${EMPTY:+alternate}`, want: ""},
 		{name: "nested default", template: `${MISSING:-${SET}}`, want: "set-value"},
-		{name: "lazy word", template: `${SET:-${MISSING:?not evaluated}}`, want: "set-value"},
+		{name: "lazy word", template: `${SET:-${MISSING:?}}`, want: "set-value"},
 		{name: "literal dollar", template: `$$${SET}`, want: "$set-value"},
 		{name: "plain dollar", template: `$SET`, want: "$SET"},
 	}
@@ -51,46 +51,60 @@ func TestExpand(t *testing.T) {
 }
 
 func TestExpandRequiredVariable(t *testing.T) {
-	variables := map[string]string{"EMPTY": "", "SERVICE": "worker"}
+	variables := map[string]string{"EMPTY": ""}
 	lookup := func(name string) (string, bool) {
 		value, found := variables[name]
 
 		return value, found
 	}
 
-	t.Run("unset", func(t *testing.T) {
-		_, err := templexp.Expand(`${MISSING:?${SERVICE} requires MISSING}`, lookup)
+	t.Run("unset with colon", func(t *testing.T) {
+		_, err := templexp.Expand(`${MISSING:?}`, lookup)
 		require.Error(t, err)
 
 		var requiredErr *templexp.RequiredError
 		require.ErrorAs(t, err, &requiredErr)
 		assert.Equal(t, "MISSING", requiredErr.Name)
-		assert.Equal(t, "worker requires MISSING", requiredErr.Message)
+		assert.True(t, requiredErr.RejectEmpty)
 		assert.Equal(t, 0, requiredErr.Offset)
+		assert.ErrorContains(t, err, "required variable is unset or empty")
+	})
+
+	t.Run("unset without colon", func(t *testing.T) {
+		_, err := templexp.Expand(`${MISSING?}`, lookup)
+		require.Error(t, err)
+
+		var requiredErr *templexp.RequiredError
+		require.ErrorAs(t, err, &requiredErr)
+		assert.Equal(t, "MISSING", requiredErr.Name)
+		assert.False(t, requiredErr.RejectEmpty)
+		assert.Equal(t, 0, requiredErr.Offset)
+		assert.ErrorContains(t, err, "required variable is unset")
 	})
 
 	t.Run("empty with colon", func(t *testing.T) {
-		_, err := templexp.Expand(`${EMPTY:?must not be empty}`, lookup)
+		_, err := templexp.Expand(`${EMPTY:?}`, lookup)
 		require.Error(t, err)
-		assert.ErrorContains(t, err, "must not be empty")
+
+		var requiredErr *templexp.RequiredError
+		require.ErrorAs(t, err, &requiredErr)
+		assert.Equal(t, "EMPTY", requiredErr.Name)
+		assert.True(t, requiredErr.RejectEmpty)
 	})
 
 	t.Run("empty without colon", func(t *testing.T) {
-		got, err := templexp.Expand(`${EMPTY?must be set}`, lookup)
+		got, err := templexp.Expand(`${EMPTY?}`, lookup)
 		require.NoError(t, err)
 		assert.Empty(t, got)
 	})
 
-	t.Run("default message", func(t *testing.T) {
-		_, err := templexp.Expand(`${MISSING:?}`, lookup)
+	t.Run("nested required", func(t *testing.T) {
+		_, err := templexp.Expand(`${MISSING:-${REQUIRED:?}}`, lookup)
 		require.Error(t, err)
-		assert.ErrorContains(t, err, "required variable is unset or empty")
-	})
 
-	t.Run("default message without colon", func(t *testing.T) {
-		_, err := templexp.Expand(`${MISSING?}`, lookup)
-		require.Error(t, err)
-		assert.ErrorContains(t, err, "required variable is unset")
+		var requiredErr *templexp.RequiredError
+		require.ErrorAs(t, err, &requiredErr)
+		assert.Equal(t, "REQUIRED", requiredErr.Name)
 	})
 }
 
@@ -107,6 +121,9 @@ func TestExpandRejectsInvalidSyntax(t *testing.T) {
 		{name: "assignment", template: `${VAR:=value}`, offset: 5},
 		{name: "assignment without colon", template: `${VAR=value}`, offset: 5},
 		{name: "unsupported operator", template: `${VAR:value}`, offset: 5},
+		{name: "required message with colon", template: `${VAR:?message}`, offset: 7},
+		{name: "required message without colon", template: `${VAR?message}`, offset: 6},
+		{name: "required operator unclosed", template: `${VAR:?`, offset: 7},
 	}
 
 	for _, tt := range tests {

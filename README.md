@@ -193,10 +193,14 @@ manager, err := cfgm.New(defaults, cfgm.WithCodec(cfgm.Codec[Endpoint]{
 | `${VAR}` | 使用变量值；未设置时为空字符串 |
 | `${VAR:-word}` / `${VAR-word}` | 未设置或为空 / 仅未设置时使用默认值 |
 | `${VAR:+word}` / `${VAR+word}` | 已设置且非空 / 已设置时使用替代值 |
-| `${VAR:?word}` / `${VAR?word}` | 未设置或为空 / 仅未设置时报错 |
+| `${VAR:?}` / `${VAR?}` | 未设置或为空 / 仅未设置时报错 |
 | `$$` | 字面量 `$` |
 
-`word` 支持嵌套展开。`${VAR=word}` 和 `${VAR:=word}` 等赋值语法不受支持，非法或未闭合表达式会返回错误。
+`?` 和 `:?` 不接受自定义错误文案. 错误由 `templexp.RequiredError` 统一生成, 包含变量名和是否拒绝空值; 这是有意偏离 Docker Compose 的地方, `${VAR:?}` 本身仍然兼容 Compose.
+
+旧版本迁移: `${VAR:?message}` 改成 `${VAR:?}`, `${VAR?message}` 改成 `${VAR?}`; 读取 `templexp.RequiredError.Message` 的代码改用 `RejectEmpty` 和 `Error()`. 旧写法在默认展开下会在加载时返回语法错误, `Load` 返回 error, `MustLoad` panic, 不会静默跳过.
+
+默认值和替代值操作符的 `word` 支持嵌套展开. `${VAR=word}` 和 `${VAR:=word}` 等赋值语法不受支持, 非法或未闭合表达式会返回错误.
 
 文件会先解析为 YAML/JSON，再只展开其中的字符串值；键名和配置结构不会被环境变量改变。数值、布尔值等非字符串字段应直接写入文件，或通过类型化环境变量 source/CLI 提供。
 

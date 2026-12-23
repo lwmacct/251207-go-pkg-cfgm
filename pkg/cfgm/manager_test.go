@@ -170,7 +170,7 @@ server:
 
 func TestManagerCLIOverridesRequiredDefaultTemplate(t *testing.T) {
 	defaults := bindingDefaults()
-	defaults.Server.Addr = `${SERVER_ADDR:?SERVER_ADDR is required}`
+	defaults.Server.Addr = `${SERVER_ADDR:?}`
 	manager := MustNew(defaults, WithoutDefaultPaths())
 
 	loaded, err := runManager(t, manager, "--addr=:8200")

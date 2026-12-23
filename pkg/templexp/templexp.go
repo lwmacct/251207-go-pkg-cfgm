@@ -22,13 +22,19 @@ func (e *SyntaxError) Error() string {
 
 // RequiredError reports a variable rejected by ? or :?.
 type RequiredError struct {
-	Name    string
-	Message string
-	Offset  int
+	Name string
+	// RejectEmpty reports whether the operator was :?, which rejects empty
+	// values as well as unset ones.
+	RejectEmpty bool
+	Offset      int
 }
 
 func (e *RequiredError) Error() string {
-	return fmt.Sprintf("templexp: %s: %s", e.Name, e.Message)
+	if e.RejectEmpty {
+		return fmt.Sprintf("templexp: %s: required variable is unset or empty", e.Name)
+	}
+
+	return fmt.Sprintf("templexp: %s: required variable is unset", e.Name)
 }
 
 type operator uint8
@@ -153,6 +159,15 @@ func (p *parser) parseExpansion() (expansion, error) {
 	expr.op = op
 	p.offset += width
 
+	if op == opRequiredIfUnset || op == opRequiredIfEmpty {
+		if p.offset >= len(p.text) || p.text[p.offset] != '}' {
+			return expansion{}, syntaxError(p.offset, "required operator does not accept a message")
+		}
+		p.offset++
+
+		return expr, nil
+	}
+
 	word, err := p.parse(true, openingOffset)
 	if err != nil {
 		return expansion{}, err
@@ -243,9 +258,9 @@ func (e *evaluator) expandVariable(expr expansion) (string, error) {
 	case opAlternateIfNonEmpty:
 		return e.expandWordWhen(expr, resolved.found && resolved.value != "")
 	case opRequiredIfUnset:
-		return e.require(expr, resolved, resolved.found, "required variable is unset")
+		return e.require(expr, resolved, resolved.found)
 	case opRequiredIfEmpty:
-		return e.require(expr, resolved, resolved.found && resolved.value != "", "required variable is unset or empty")
+		return e.require(expr, resolved, resolved.found && resolved.value != "")
 	}
 
 	return "", syntaxError(expr.offset, "unknown operator")
@@ -267,20 +282,16 @@ func (e *evaluator) expandWordWhen(expr expansion, condition bool) (string, erro
 	return e.expand(expr.word)
 }
 
-func (e *evaluator) require(expr expansion, resolved resolvedValue, valid bool, defaultMessage string) (string, error) {
+func (e *evaluator) require(expr expansion, resolved resolvedValue, valid bool) (string, error) {
 	if valid {
 		return resolved.value, nil
 	}
 
-	message, err := e.expand(expr.word)
-	if err != nil {
-		return "", err
+	return "", &RequiredError{
+		Name:        expr.name,
+		RejectEmpty: expr.op == opRequiredIfEmpty,
+		Offset:      expr.offset,
 	}
-	if message == "" {
-		message = defaultMessage
-	}
-
-	return "", &RequiredError{Name: expr.name, Message: message, Offset: expr.offset}
 }
 
 func (e *evaluator) resolve(name string) resolvedValue {
@@ -300,11 +311,14 @@ func (e *evaluator) resolve(name string) resolvedValue {
 //   - ${VAR} substitutes a value, or an empty string when VAR is unset.
 //   - ${VAR:-word} and ${VAR-word} provide default values.
 //   - ${VAR:+word} and ${VAR+word} provide alternate values.
-//   - ${VAR:?word} and ${VAR?word} require values.
+//   - ${VAR:?} and ${VAR?} require values.
 //   - $$ emits a literal dollar sign.
 //
-// A colon makes an operator treat an empty value like an unset variable. Word
-// may contain nested interpolations. Assignment operators are not supported.
+// A colon makes an operator treat an empty value like an unset variable. Words
+// in default and alternate operators may contain nested interpolations. The
+// required operators do not accept custom messages; [RequiredError] carries the
+// variable name and whether empty values are rejected. Assignment operators are
+// not supported.
 func Expand(text string, lookup LookupFunc) (string, error) {
 	if lookup == nil {
 		return "", errors.New("templexp: nil lookup function")

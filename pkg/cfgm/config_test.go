@@ -328,7 +328,7 @@ func TestManagerExpandsOnlyEffectiveTemplateValues(t *testing.T) {
 		TokenSecret string `json:"token-secret"`
 	}
 	manager := MustNew(Config{
-		TokenSecret: `${DIRECTIVE_TOKEN_SECRET:?DIRECTIVE_TOKEN_SECRET is required}`,
+		TokenSecret: `${DIRECTIVE_TOKEN_SECRET:?}`,
 	}, WithoutDefaultPaths())
 
 	t.Run("file overrides default template", func(t *testing.T) {
@@ -339,7 +339,7 @@ func TestManagerExpandsOnlyEffectiveTemplateValues(t *testing.T) {
 	})
 
 	t.Run("env source overrides file template", func(t *testing.T) {
-		path := writeTempConfig(t, "token-secret: ${FILE_TOKEN_SECRET:?FILE_TOKEN_SECRET is required}\n")
+		path := writeTempConfig(t, "token-secret: ${FILE_TOKEN_SECRET:?}\n")
 		t.Setenv("APP_TOKEN_SECRET", "from-env-source")
 		cfg, err := manager.Load(t.Context(), File(path), Env("APP_"))
 		require.NoError(t, err)
@@ -350,7 +350,8 @@ func TestManagerExpandsOnlyEffectiveTemplateValues(t *testing.T) {
 		_, err := manager.Load(t.Context())
 		require.Error(t, err)
 		require.ErrorContains(t, err, "root.token-secret")
-		assert.ErrorContains(t, err, "DIRECTIVE_TOKEN_SECRET is required")
+		assert.ErrorContains(t, err, "DIRECTIVE_TOKEN_SECRET")
+		assert.ErrorContains(t, err, "required variable is unset or empty")
 	})
 }
 
@@ -402,12 +403,13 @@ func TestManagerTemplateExpansionReportsValuePath(t *testing.T) {
 	type Config struct {
 		Redis Redis `json:"redis"`
 	}
-	path := writeTempConfig(t, "redis:\n  password: ${REDISCLI_AUTH:?Redis password is required}\n")
+	path := writeTempConfig(t, "redis:\n  password: ${REDISCLI_AUTH:?}\n")
 
 	_, err := MustNew(Config{}, WithoutDefaultPaths()).Load(t.Context(), File(path))
 	require.Error(t, err)
 	require.ErrorContains(t, err, "root.redis.password")
-	assert.ErrorContains(t, err, "Redis password is required")
+	assert.ErrorContains(t, err, "REDISCLI_AUTH")
+	assert.ErrorContains(t, err, "required variable is unset or empty")
 }
 
 func TestManagerRejectsNilContext(t *testing.T) {
